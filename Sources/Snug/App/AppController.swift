@@ -145,6 +145,8 @@ final class AppController: Sendable {
         handle(session.update(readings, now: now))
         noteUnseenScreens(readings)
         keepPointerOffSnugScreens()
+        // 每拍都看：点开图片到看图窗口跟上屏，等 2 秒一拍的核对太慢（平时只问窗口服务器，有没见过的窗口才问辅助功能）
+        desks.followNewWindows()
         if now.timeIntervalSince(lastVerifyAt) >= Self.verifyInterval {
             lastVerifyAt = now
             desks.verifyPlacement()

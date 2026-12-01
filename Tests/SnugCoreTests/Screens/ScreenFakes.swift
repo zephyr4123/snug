@@ -175,6 +175,8 @@ final class FakeWindows: WindowControl {
         var goneAt: TimeInterval?
         /// 列表、捕获新窗口时报出来的样子
         var info: WindowInfo?
+        /// 辅助功能不把它当标准窗口给出（面板、浮窗，或刚开出来 App 还没响应）：窗口服务器照样报它在屏上
+        var nonStandard = false
     }
 
     let journal: Journal
@@ -190,6 +192,9 @@ final class FakeWindows: WindowControl {
     private let refusal = Locked<(@Sendable (WindowKey, CGRect) -> Bool)?>(nil)
     private let asking = Locked<Asking?>(nil)
     private let closeReactions = Locked<[WindowKey: CloseReaction]>([:])
+    /// 问过几次辅助功能 App 在屏上的标准窗口（shownWindows）、逐个问过几次收没收起来（withdrawn(_:)）
+    let shownReads = Locked(0)
+    let singleWithdrawnAsks = Locked(0)
     /// 判断窗口出没出现在屏上的时钟（见 Window.shownFrom）
     let clock = Locked<(@Sendable () -> TimeInterval)?>(nil)
     /// 设了就在每次挪窗口、发按键时记一下此刻还原记录在不在（检查「先记账再动手」）
@@ -289,6 +294,8 @@ final class FakeWindows: WindowControl {
         Array(Set(state.withLock { $0 }.compactMap { $0.value.info?.bundleID == bundleID ? $0.key.pid : nil })).sorted()
     }
     func setFrame(_ key: WindowKey, _ frame: CGRect) { state.withLock { $0[key]?.frame = frame } }
+    /// 辅助功能给不给出它这个标准窗口（见 Window.nonStandard）
+    func setStandard(_ key: WindowKey, _ on: Bool) { state.withLock { $0[key]?.nonStandard = !on } }
 
     private var mark: String {
         guard let ledger else { return "" }
@@ -297,7 +304,15 @@ final class FakeWindows: WindowControl {
 
     func exists(_ window: WindowKey) async -> Bool { self.window(window) != nil }
 
-    func withdrawn(_ window: WindowKey) async -> Bool { reachable && self.window(window)?.withdrawn == true }
+    func withdrawn(_ window: WindowKey) async -> Bool {
+        singleWithdrawnAsks.withLock { $0 += 1 }
+        return reachable && self.window(window)?.withdrawn == true
+    }
+
+    func withdrawn(among windows: Set<WindowKey>) async -> Set<WindowKey> {
+        guard reachable else { return [] }
+        return windows.filter { self.window($0)?.withdrawn == true }
+    }
 
     func isShown(_ window: WindowKey) async -> Bool {
         guard let w = self.window(window) else { return false }
@@ -313,7 +328,8 @@ final class FakeWindows: WindowControl {
     }
 
     func shownWindows(of pid: Int32) async -> [WindowInfo] {
-        state.withLock { $0 }.filter { $0.key.pid == pid && shown($0.value) }
+        shownReads.withLock { $0 += 1 }
+        return state.withLock { $0 }.filter { $0.key.pid == pid && shown($0.value) && !$0.value.nonStandard }
             .sorted { $0.key.id < $1.key.id }.map { info($0.key, $0.value) }
     }
 

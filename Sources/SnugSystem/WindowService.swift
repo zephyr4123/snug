@@ -55,6 +55,28 @@ public final class WindowService: WindowControl {
         }
     }
 
+    public func withdrawn(among windows: Set<WindowKey>) async -> Set<WindowKey> {
+        let offscreen = windows.filter {
+            if case .present(onscreen: false) = Self.serverInfo($0) { return true }
+            return false
+        }
+        guard !offscreen.isEmpty else { return [] }
+        return await run {
+            var withdrawn: Set<WindowKey> = []
+            for (pid, group) in Dictionary(grouping: offscreen, by: \.pid) {
+                guard let listed = AX.respondingWindows(pid: pid) else { continue }
+                let listedIDs = Set(listed.compactMap(AX.windowID))
+                let unlisted = group.filter { !listedIDs.contains($0.id) }
+                guard !unlisted.isEmpty else { continue }
+                let scan = AX.remoteWindows(pid: pid)
+                guard scan.complete else { continue }
+                let remoteIDs = Set(scan.windows.compactMap(AX.windowID))
+                withdrawn.formUnion(unlisted.filter { !remoteIDs.contains($0.id) })
+            }
+            return withdrawn
+        }
+    }
+
     public func look(_ window: WindowKey) async -> WindowLook? {
         await run {
             guard let element = AX.element(for: window), let frame = AX.frame(element) else { return nil }

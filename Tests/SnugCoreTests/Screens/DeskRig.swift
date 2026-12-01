@@ -153,6 +153,7 @@ final class OneScreen {
     func settleDisplays() { desks.settleDisplays() }
     func recover() { desks.recover() }
     func checkReturns() { desks.checkReturns() }
+    func followNewWindows() { desks.followNewWindows() }
     func shutdown() async {
         wanted = false
         await desks.shutdown()

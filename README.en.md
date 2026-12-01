@@ -208,6 +208,7 @@ The home page of phone and tablet screens (「App 资源库」), for managing th
 | :--- | :--- |
 | Open a window | Tap a window to fill the screen; tap an app to open its most recently used window |
 | New window | Tap "New Window" on the app's card; opens at the screen's width |
+| Windows the app pops up | A new window opened by the app on screen (e.g. an image in WeChat) follows onto the screen; closing it returns to the previous window |
 | Close a window | Tap the close button next to the window, then tap again to confirm |
 | Quit an app | Tap "Quit" on the app's card, then tap again to confirm; force quit available after 10 seconds |
 | Save unsaved changes | The save prompt on closing or quitting appears on the current screen, answerable from the mobile device |

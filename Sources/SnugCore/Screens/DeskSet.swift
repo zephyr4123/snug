@@ -253,13 +253,14 @@ public final class DeskSet {
     /// 跨屏的那一段在这里：窗口正放在别的屏上，转到手机、平板屏是原位记录跟着走（中间不还原一次）；
     /// 转到电脑屏先在原来那块屏上放回原位、缩回字号（电脑屏不调字号）。从电脑屏转走，原位记录同样跟着走。
     /// 这块屏上怎么放归 Desk.place
-    private func place(_ window: WindowInfo, on desk: Desk, zoom: Bool = true) async {
+    private func place(_ window: WindowInfo, on desk: Desk, zoom: Bool = true, keepTrail: Bool = false) async {
         if let lender = desks.values.first(where: { $0 !== desk && $0.state.brought.contains(window.key) }),
            let record = lender.broughtRecord(of: window.key) {
             Log.info("\(window.label) 从电脑屏（\(lender.id)）转到屏（\(desk.id)），原位记录跟着走")
-            return await desk.place(window, zoom: zoom, from: Desk.Handover(record: record, release: { lender.release(window.key) }))
+            return await desk.place(window, zoom: zoom, from: Desk.Handover(record: record, release: { lender.release(window.key) }),
+                                    keepTrail: keepTrail)
         }
-        guard let from = holder(of: window.key), from !== desk else { return await desk.place(window, zoom: zoom) }
+        guard let from = holder(of: window.key), from !== desk else { return await desk.place(window, zoom: zoom, keepTrail: keepTrail) }
         guard desk.readyDisplay(for: "把 \(window.label) 转过来") != nil else { return desk.setNotice(.screenNotReady) }
         guard desk.behavior.touch else {
             guard await from.returnToOriginal(restoringState: false) else { return desk.setNotice(.windowUnresponsive(app: window.app)) }
@@ -268,7 +269,7 @@ public final class DeskSet {
         }
         guard let record = from.placedRecord else { return }
         Log.info("\(window.label) 从屏（\(from.id)）转到屏（\(desk.id)），原位记录跟着走")
-        await desk.place(window, zoom: zoom, from: Desk.Handover(record: record, release: from.handOver))
+        await desk.place(window, zoom: zoom, from: Desk.Handover(record: record, release: from.handOver), keepTrail: keepTrail)
         // 还认着就是没接住（接手的屏写账之前哪一步没成），窗口原样留在这边
         if from.placedWindow != window.key { await from.transferred() }
     }
@@ -356,6 +357,8 @@ public final class DeskSet {
         state.quitting.insert(app.pid)
         lane.run {
             for desk in self.desks.values where desk.placedWindow?.pid == app.pid {
+                // 退出途中「要存储吗」的窗口关了不沿足迹退回：放回它的窗口会让 App 记住屏上的大小
+                desk.forgetTrail()
                 let window = desk.state.placed?.window
                 guard await desk.returnToOriginal() else {
                     Log.warn("\(window?.label ?? app.app.name) 放不回去，先不退出 \(app.app.name)")
@@ -388,8 +391,10 @@ public final class DeskSet {
     /// 关掉一个窗口（同点它的红色关闭按钮）。放在屏上的先还原位置和字号（App 会记住关掉的窗口在哪、多大，
     /// 不先放回，下次开出来就是屏那么窄），但不恢复全屏：马上就要关了。全屏的先退出全屏，
     /// 不然按关闭按钮没反应（实测 11-14，不论在不在当前桌面空间）。之后另起一个盯着，同退出：
-    /// 关掉了就好；问「要存储吗」或「还有进程在跑」就把它放上发起的那块屏；等满了还在、也没在问，提示无响应
-    public func close(_ window: WindowInfo, from id: ScreenID) {
+    /// 关掉了就好；问「要存储吗」或「还有进程在跑」就把它放上发起的那块屏；等满了还在、也没在问，提示无响应。
+    /// returning：在手机上点了屏上那个窗口自己的关闭按钮（closePlaced），关掉后沿足迹回到跟上它之前的窗口；
+    /// 在资源库里关的不回，留在资源库
+    public func close(_ window: WindowInfo, from id: ScreenID, returning: Bool = false) {
         guard !watcher.isWatching(.close(window.key)) else { return }
         desks[id]?.setNotice(nil)
         state.closing.insert(window.key)
@@ -414,7 +419,7 @@ public final class DeskSet {
                 return
             }
             Log.info("关闭 \(window.label)")
-            self.watchClose(window, hides: wasShown, from: id)
+            self.watchClose(window, hides: wasShown, from: id, returning: returning)
         }
     }
 
@@ -423,7 +428,7 @@ public final class DeskSet {
     public func closePlaced(window id: UInt32) {
         guard let desk = desks.values.first(where: { $0.placedWindow?.id == id }), let placed = desk.state.placed else { return }
         Log.info("手机上点了 \(placed.window.label) 的关闭按钮：先放回原位再关")
-        close(placed.window, from: desk.id)
+        close(placed.window, from: desk.id, returning: true)
     }
 
     /// 打开 App（newWindowIn 给了就是给这个进程新建窗口），等它此刻在屏上、之前不在屏上的标准窗口出来，放上这块屏。
@@ -520,19 +525,20 @@ public final class DeskSet {
 
     /// 盯着请它关掉的窗口，同退出；等满了还在、也没在问，提示无响应。被 App 收起来了（飞书、微信点关闭）也算关上：
     /// hides（按关闭前它在屏上）时不在屏上了就是；按之前就没显示（最小化、App 被隐藏、在别的桌面空间）的要问 App 还给不给出它
-    private func watchClose(_ window: WindowInfo, hides: Bool, from id: ScreenID) {
+    private func watchClose(_ window: WindowInfo, hides: Bool, from id: ScreenID, returning: Bool) {
         watcher.watch(.close(window.key)) {
             defer { self.state.closing.remove(window.key) }
             let answer = await self.watcher.awaitAnswer(from: window.key.pid, within: Self.closeWait, done: {
                 guard await self.windows.exists(window.key) else { return true }
                 guard await !self.windows.isShown(window.key) else { return false }
                 return hides ? true : await self.windows.withdrawn(window.key)
-            }, ask: self.asking(on: id))
+            }, ask: self.asking(on: id, keepTrail: returning))
             guard !Task.isCancelled else { return }
             switch answer {
             case .done:
                 Log.info("\(window.label) 已关闭")
                 self.onGone?(.window(window.key))
+                if returning, let desk = self.desks[id] { self.lane.run { await self.returnAlongTrail(desk) } }
             case .canceled: Log.info("\(window.label) 没关（对话框里点了取消）")
             case .stalled:
                 Log.warn("\(window.label) 请它关掉 \(Int(Self.closeWait))s 后还在，也没有对话框")
@@ -541,20 +547,21 @@ public final class DeskSet {
         }
     }
 
-    /// App 在问用户：把问的那个窗口放上发起的那块屏，在手机上就能答
-    private func asking(on id: ScreenID) -> (WindowInfo) async -> Void {
+    /// App 在问用户：把问的那个窗口放上发起的那块屏，在手机上就能答。keepTrail：在手机上关跟上来的窗口时问的，
+    /// 答完关上还要沿足迹退回；别的事（退出、在资源库里关）问的，足迹清空
+    private func asking(on id: ScreenID, keepTrail: Bool = false) -> (WindowInfo) async -> Void {
         { [self] window in
             Log.info("\(window.app) 在问，把 \(window.label) 放上屏（\(id)）")
-            await placeAsking(window, on: id)
+            await placeAsking(window, on: id, keepTrail: keepTrail)
         }
     }
 
     /// 排进队里再放，轮到它时才显示「正在打开」
-    private func placeAsking(_ window: WindowInfo, on id: ScreenID) async {
+    private func placeAsking(_ window: WindowInfo, on id: ScreenID, keepTrail: Bool) async {
         guard !Task.isCancelled else { return }
         await lane.run {
             guard let desk = self.desks[id] else { return }
-            await desk.perform(.placing(window)) { await self.place(window, on: desk, zoom: false) }
+            await desk.perform(.placing(window)) { await self.place(window, on: desk, zoom: false, keepTrail: keepTrail) }
         }.value
     }
 
@@ -580,8 +587,65 @@ public final class DeskSet {
     public func verifyPlacement() {
         guard desks.values.contains(where: \.needsVerify) else { return }
         lane.runCoalesced("verify") {
-            for desk in self.orderedDesks where desk.needsVerify { await desk.verify() }
+            for desk in self.orderedDesks where desk.needsVerify {
+                await desk.verify()
+                if desk.trailDue { await self.returnAlongTrail(desk) }
+            }
         }
+    }
+
+    /// 每拍调用：手机、平板屏上露着窗口时，它的 App 新开出来的窗口跟上屏（微信点开图片弹出的「图片和视频」开在 Mac 原本的屏上，
+    /// 手机上看不到）。原来那个照常放回原位、记进足迹，跟上来的窗口关了再回到它（见 returnAlongTrail）。
+    /// 只在远程中：常驻的主屏远程结束后还放着窗口，这时开窗口的是本机的人，不能拽到看不见的屏上
+    public func followNewWindows() {
+        guard screens.isRemote, desks.values.contains(where: \.watchesNewWindows) else { return }
+        lane.runCoalesced("follow") {
+            for desk in self.orderedDesks where self.screens.isRemote && desk.watchesNewWindows {
+                guard let window = await desk.newWindowToFollow(claimed: self.claimed),
+                      !self.state.quitting.contains(window.key.pid) else { continue }
+                await self.follow(window, on: desk)
+            }
+        }
+    }
+
+    /// 已经归某块屏管的窗口：放在手机、平板屏上的，电脑屏挪过来还记着账的。跟新窗口、沿足迹退回时都不抢
+    private var claimed: Set<WindowKey> {
+        desks.values.reduce(into: []) { all, desk in
+            all.formUnion(desk.state.brought)
+            if let placed = desk.placedWindow { all.insert(placed) }
+        }
+    }
+
+    private func follow(_ window: WindowInfo, on desk: Desk) async {
+        guard let parent = desk.state.placed?.window else { return }
+        Log.info("\(parent.app) 开出了新窗口 \(window.label)，跟上屏（\(desk.id)）；关了回到 \(parent.label)")
+        let trail = desk.trail + [parent]
+        await desk.perform(.placing(window)) { await self.place(window, on: desk, keepTrail: true) }
+        switch desk.placedWindow {
+        case window.key: desk.trail = trail
+        case nil:
+            // 原来那个已经放回去了，新窗口却没铺上（刚开就关了）：回到原来那个，不落在资源库
+            desk.trail = trail
+            await returnAlongTrail(desk)
+        default: break   // 原来那个放不回去（App 卡住），还在屏上，足迹不变
+        }
+    }
+
+    /// 跟上来的窗口关了：放回足迹里的上一个。用户已经点了别的、远程已经结束（常驻的主屏上开窗口关窗口的是本机的人）、
+    /// App 正在退出（再放上来它会记住屏上的大小），足迹清空、留在资源库；要回到的正归别的屏管，不抢过来
+    private func returnAlongTrail(_ desk: Desk) async {
+        guard desk.state.work == nil, screens.isRemote else { return desk.forgetTrail() }
+        guard let back = await desk.takeTrailBack() else { return }
+        guard !state.quitting.contains(back.key.pid) else {
+            desk.forgetTrail()
+            return Log.info("\(back.app) 正在退出，不回到 \(back.label)")
+        }
+        guard !claimed.contains(back.key) else {
+            desk.forgetTrail()
+            return Log.info("要回到的 \(back.label) 正归别的屏管，不抢过来")
+        }
+        Log.info("跟上来的窗口关了，回到 \(back.label)")
+        await desk.perform(.placing(back)) { await self.place(back, on: desk, keepTrail: true) }
     }
 
     /// 远程在不在进行（会话层的结论）。远程结束后，远程中撤屏留下的永久配置要重写（settleDisplays）
@@ -602,7 +666,10 @@ public final class DeskSet {
             await clear(desk.id, "远程结束、屏留着，")
             await desk.matchWidth()
         }
-        for desk in desks.values { desk.setNotice(nil) }
+        for desk in desks.values {
+            desk.setNotice(nil)
+            desk.forgetTrail()
+        }
         forgetSession()
     }
 

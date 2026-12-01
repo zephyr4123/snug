@@ -60,6 +60,9 @@ public protocol WindowControl: Sendable {
     /// 辅助功能找不到、挪不动，等 App 再拿出来。对用户来说就是关了。最小化、App 被隐藏、在别的桌面空间的照样给出，不算；
     /// App 没响应、没有权限时不知道，返回 false
     func withdrawn(_ window: WindowKey) async -> Bool
+    /// 这几个窗口里被 App 收起来了的，一次问完：每个 App 只要一次辅助功能的窗口列表、至多一遍远程令牌试探，
+    /// 不像逐个调 withdrawn 那样每个窗口都试一遍。App 没响应、试探没试完的那个 App 的都不算收起来
+    func withdrawn(among windows: Set<WindowKey>) async -> Set<WindowKey>
     /// 读不到（窗口没了、App 没响应、没有权限）返回 nil
     func look(_ window: WindowKey) async -> WindowLook?
     /// 挪到 frame 并核对，对不上就重试；返回最后的位置，挪不动返回 nil
