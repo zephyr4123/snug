@@ -110,7 +110,7 @@ public final class VirtualDisplayService: VirtualDisplays {
         }
         let from = DisplayMode.describe(id)
         let size = fit.size(width: width)
-        let status = await runHelper(id, ModeTarget.hiDPI(width: width, height: Int(size.height)).arguments(display: id))
+        let status = await runHelper(ModeTarget.hiDPI(width: width, height: Int(size.height)).arguments(display: id))
         guard status == 0 else {
             Log.warn("屏 #\(id) 换不到 \(width) 宽（帮手退出码 \(status.map(String.init) ?? "启动失败")），现在 \(DisplayMode.describe(id))")
             return
@@ -151,7 +151,7 @@ public final class VirtualDisplayService: VirtualDisplays {
         }
     }
 
-    /// 按在线的屏数：镜像组里的从属屏、读不出模式的屏也是一块在线的屏，和 otherDisplays 的口径不同
+    /// 看所有在线的屏，和 otherDisplays 的口径不同：内建屏镜像着别的屏（镜像组里的从属屏）时也是亮着的，不能当成被关掉了
     public func closedLid() -> ClosedLid? {
         guard Lid.closed, let online = Screens.online() else { return nil }
         let builtin = online.first { CGDisplayIsBuiltin($0) != 0 }
@@ -160,13 +160,13 @@ public final class VirtualDisplayService: VirtualDisplays {
     }
 
     public func turnOnBuiltin(_ id: DisplayID) async -> Bool {
-        let status = await runHelper(id, ["--turn-on", "\(id)"])
+        let status = await runHelper(LaunchMode.turnOnArguments(display: id))
         guard status == 0 else {
-            Log.warn("内建屏 #\(id) 开不回来（帮手退出码 \(status.map(String.init) ?? "启动失败")），开盖才回来")
+            Log.warn("内建屏 #\(id) 没打开（帮手退出码 \(status.map(String.init) ?? "启动失败")）")
             return false
         }
         guard await wait(id, online: true, timeout: Self.onlineTimeout) else {
-            Log.warn("帮手说开回了内建屏 #\(id)，\(Int(Self.onlineTimeout)) 秒内没上线，开盖才回来")
+            Log.warn("帮手说打开了内建屏 #\(id)，\(Int(Self.onlineTimeout)) 秒内没上线")
             return false
         }
         return true
@@ -174,7 +174,7 @@ public final class VirtualDisplayService: VirtualDisplays {
 
     /// 成功时帮手自己记一行（「[帮手] 切屏幕 …：已切换」）
     public func setMode(_ id: DisplayID, _ mode: ScreenMode, permanently: Bool) async {
-        let status = await runHelper(id, ModeTarget.exact(mode, permanently: permanently).arguments(display: id))
+        let status = await runHelper(ModeTarget.exact(mode, permanently: permanently).arguments(display: id))
         if status != 0 {
             Log.warn("「\(Screens.name(of: id))」设不回 \(mode)（帮手退出码 \(status.map(String.init) ?? "启动失败")），现在 \(DisplayMode.describe(id))")
         }
@@ -226,9 +226,9 @@ public final class VirtualDisplayService: VirtualDisplays {
 
     private static func isOnline(_ id: DisplayID) -> Bool { Screens.online()?.contains(id) == true }
 
-    /// 起帮手进程改这块屏的配置（切模式、开内建屏），等它退出；返回退出码，起不来返回 nil。
+    /// 起帮手进程改一块屏的配置（切模式、开内建屏），等它退出；返回退出码，起不来返回 nil。
     /// 最多等 helperTimeout：帮手卡在屏幕配置里不退出，就结束它（本来就是尽力而为），不能让建屏和整条调度队一直等
-    private func runHelper(_ id: DisplayID, _ arguments: [String]) async -> Int32? {
+    private func runHelper(_ arguments: [String]) async -> Int32? {
         let process = Process()
         process.executableURL = helper
         process.arguments = arguments
@@ -245,7 +245,7 @@ public final class VirtualDisplayService: VirtualDisplays {
             // 只有 terminationHandler 会 resume：结束进程后它照样回调
             DispatchQueue.global().asyncAfter(deadline: .now() + Self.helperTimeout) {
                 guard process.isRunning else { return }
-                Log.error("帮手进程 \(Int(Self.helperTimeout))s 没退出（屏 #\(id)），结束它")
+                Log.error("帮手进程 \(Int(Self.helperTimeout))s 没退出（\(arguments.joined(separator: " "))），结束它")
                 process.terminate()
             }
         }

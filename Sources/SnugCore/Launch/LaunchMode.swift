@@ -30,10 +30,14 @@ public enum LaunchMode: Equatable, Sendable {
     /// 帮手模式：把一块屏切到 target 后立即退出（Snug 的屏换档，或把加屏、撤屏时被 macOS 拨动的屏设回去）。
     /// 目标由主程序算好传来，帮手不读配置。主程序亲自切模式，Snug 的屏释放时会拖 40 秒以上才下线；交给短命的子进程切就没有这个问题
     case setMode(display: DisplayID, to: ModeTarget)
-    /// 帮手模式：把合着盖时被 macOS 关掉的内建屏开回来，立即退出。和 setMode 一样，主程序不亲自改屏幕配置
+    /// 帮手模式：把合着盖时被 macOS 关掉的内建屏开回来，立即退出。和切模式一样交给短命的子进程：显示器睡着时这一步会卡十几秒，
+    /// 卡住了能结束它；主程序亲自开会不会拖住 Snug 的屏释放，没测
     case turnOn(display: DisplayID)
     /// 实测：按规格建几块实验屏，打印它们的模式，按 Ctrl-C 撤掉（见 ProbeScreen）
     case probeScreens([ProbeScreen])
+
+    /// 交给帮手的命令行参数（切模式的在 ModeTarget.arguments）
+    public static func turnOnArguments(display: DisplayID) -> [String] { ["--turn-on", "\(display)"] }
 
     /// 兼容自检默认回看几小时、最多回看几小时
     public static let defaultCheckHours = 4

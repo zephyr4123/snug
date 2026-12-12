@@ -28,9 +28,9 @@ struct LaunchModeTests {
         #expect(try LaunchMode.parse(["--set-mode", "14", "740", "1302"]) == .setMode(display: 14, to: .hiDPI(width: 740, height: 1302)))
     }
 
-    @Test("--turn-on <屏幕编号>")
+    @Test("--turn-on <屏幕编号>：参数由主程序拼出来，读回来不走样")
     func turnOn() throws {
-        #expect(try LaunchMode.parse(["--turn-on", "1"]) == .turnOn(display: 1))
+        #expect(try LaunchMode.parse(LaunchMode.turnOnArguments(display: 1)) == .turnOn(display: 1))
         #expect(throws: LaunchModeError.missingValue("--turn-on")) { try LaunchMode.parse(["--turn-on"]) }
         #expect(throws: LaunchModeError.invalidNumber("--turn-on", "0")) { try LaunchMode.parse(["--turn-on", "0"]) }
     }

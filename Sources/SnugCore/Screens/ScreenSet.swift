@@ -126,8 +126,9 @@ public final class ScreenSet {
             guard let (display, bornAt) = live[id] else { continue }
             let age = timeline.now - bornAt
             if age < ScreenSpec.minimumLifetime { await timeline.sleep(ScreenSpec.minimumLifetime - age) }
-            // 原本就在这块屏上的窗口交给系统安置：那块屏已经没了，放回原处只会落到屏幕外
-            if let bounds = displays.bounds(display) {
+            // 原本就在这块屏上的窗口交给系统安置：那块屏已经没了，放回原处只会落到屏幕外。
+            // 屏的位置和窗口同一刻记下：前面撤掉的屏可能已经让它挪了地方（合着盖时内建屏一关，它就跳到原点）
+            if let bounds = before.snug[display] {
                 before.windows = before.windows.filter { !bounds.contains(CGPoint(x: $0.value.midX, y: $0.value.midY)) }
             }
             if await !displays.retire(display) { offline = false }
@@ -355,7 +356,8 @@ public final class ScreenSet {
             Log.info("撤掉的屏 \(r.displays.map { "#\($0)" }.joined(separator: "、")) 下线了")
             await settle(r.before, after: "撤屏", permanently: r.permanently)
         }
-        guard persistOwed, !remote, live.keys.allSatisfy(isResident) else { return }
+        // 内建屏正被关着时列不到它，等它回来再写
+        guard persistOwed, !remote, builtin?.missingSince == nil, live.keys.allSatisfy(isResident) else { return }
         let others = displays.otherDisplays()
         guard !others.contains(where: \.asleep) else { return }
         persistOwed = false
@@ -367,19 +369,39 @@ public final class ScreenSet {
 
     /// 合着盖、内建屏还亮着（合盖不休眠、没接显示器）时有了 Snug 的屏，macOS 会在几种时候关掉内建屏，开盖才回来：撤掉一块还剩一块、
     /// 闲置到要熄屏、锁屏（合盖实测，#88、#92）。所以加撤屏之前记下它，没了就开回来：要加撤屏、刚撤完屏时马上开，
-    /// 别的时候过了 patience 还没回来才开。只试一次，开不成就等开盖。
-    /// 开了盖就不用管了；屏都撤完、它也亮着，这件事就了了。开着盖时加的屏，合盖那一刻内建屏随之关掉，是 macOS 正常的合盖模式，没记过、不开
+    /// 别的时候过了 patience 还没回来才开。开不成就等开盖，不再试；只是途中显示器睡着了的，醒了再开。
+    /// 开着盖时加的屏，合盖那一刻内建屏随之关掉，是 macOS 正常的合盖模式，没记过、不开；接上了显示器的同理，不再管
     func recoverBuiltin(patience: TimeInterval = 0) async {
         guard let (display, missingSince) = builtin else { return }
-        guard let lid = displays.closedLid() else { return builtin = nil }
-        guard lid.builtin == nil else { return builtin = live.isEmpty && retiring == nil ? nil : (display, nil) }
+        guard let lid = displays.closedLid() else {
+            builtin = nil
+            return
+        }
+        if lid.builtin != nil {
+            // 屏都撤完、它也亮着，这件事就了了
+            builtin = live.isEmpty && retiring == nil ? nil : (display, nil)
+            return
+        }
+        if lid.monitor {
+            Log.info("合着盖、接着显示器，内建屏 #\(display) 关掉是正常的合盖模式，不开")
+            builtin = nil
+            return
+        }
+        if missingSince == nil { Log.info("合着盖，macOS 关掉了内建屏 #\(display)") }
         let since = missingSince ?? timeline.now
         builtin = (display, since)
-        guard !lid.monitor, !lid.asleep, timeline.now - since >= patience else { return }
-        Log.info("合着盖，macOS 关掉了内建屏 #\(display)，开回来")
+        guard !lid.asleep, timeline.now - since >= patience else { return }
         onTopologyChange?()
-        builtin = await displays.turnOnBuiltin(display) ? (display, nil) : nil
-        await timeline.sleep(Self.topologySettle)
+        if await displays.turnOnBuiltin(display) {
+            Log.info("内建屏 #\(display) 开回来了")
+            builtin = (display, nil)
+            await timeline.sleep(Self.topologySettle)
+        } else if displays.closedLid()?.asleep == true {
+            Log.info("开内建屏 #\(display) 时显示器睡着了，醒了再开")
+        } else {
+            Log.warn("内建屏 #\(display) 开不回来，开盖才回来")
+            builtin = nil
+        }
     }
 
     // MARK: 主屏

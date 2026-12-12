@@ -28,7 +28,6 @@ private extension Rig {
     func want(_ wishes: [ScreenWish]) async {
         set.setWishes(wishes)
         await set.idle()
-        timeline.advance(10)
     }
 
     func settle() async {
@@ -138,7 +137,7 @@ struct DeskLidTests {
         #expect(rig.builtinOn)
     }
 
-    @Test("接着真的显示器：内建屏关掉是正常的合盖模式，不开；显示器拔了再开")
+    @Test("接上了真的显示器：内建屏关掉是正常的合盖模式，不开；之后拔了也不再管")
     func leavesClamshellAlone() async throws {
         let rig = try Rig()
         rig.closeLid()
@@ -146,13 +145,10 @@ struct DeskLidTests {
         rig.displays.others[foreignID] = plain
         rig.displays.monitors = [foreignID]
         await rig.dim()
+        rig.displays.others[foreignID] = nil
         rig.timeline.advance(600)
         await rig.settle()
         #expect(rig.turnedOn == 0)
-
-        rig.displays.others[foreignID] = nil
-        await rig.settle()
-        #expect(rig.turnedOn == 1)
     }
 
     @Test("还有别家远控建的虚拟屏：不算显示器，照样开回来")
@@ -206,6 +202,24 @@ struct DeskLidTests {
         #expect(rig.turnedOn == 0)
     }
 
+    @Test("开的途中显示器睡着了（锁屏后几秒就熄屏）：不算开不回来，醒了再开")
+    func triesAgainAfterFallingAsleep() async throws {
+        let rig = try Rig()
+        rig.closeLid()
+        await rig.want([rig.desk.wish, rig.secondWish])
+        rig.displays.onTurnOn = { [unowned displays = rig.displays] in displays.asleep = [101] }
+        await rig.want([rig.desk.wish])
+        #expect(rig.turnedOn == 1)
+        #expect(!rig.builtinOn)
+
+        rig.displays.onTurnOn = nil
+        rig.displays.asleep = []
+        rig.timeline.advance(600)
+        await rig.settle()
+        #expect(rig.turnedOn == 2)
+        #expect(rig.builtinOn)
+    }
+
     @Test("开不回来：只试这一次，屏照常撤、窗口照常放回")
     func triesOnce() async throws {
         let rig = try Rig()
@@ -225,11 +239,49 @@ struct DeskLidTests {
         let rig = try Rig()
         rig.closeLid()
         rig.displays.failuresLeft = 1
-        await rig.want([rig.desk.wish, rig.secondWish])
+        await rig.want([rig.desk.wish])
         #expect(rig.set.state.desks[.phone]?.screen.display != nil)
         await rig.dim()
         rig.timeline.advance(600)
         await rig.settle()
         #expect(rig.turnedOn == 1)
+    }
+
+    @Test("一次撤两块，第一块撤掉内建屏就没了、第二块跳到原点：内建屏上的窗口不算在第二块上，照样放回")
+    func restoresWindowsWhenMainJumps() async throws {
+        let rig = try Rig()
+        rig.closeLid()
+        let home = CGRect(x: 100, y: 100, width: 300, height: 400)
+        rig.windows.add(finder.key, frame: home, info: finder)
+        await rig.want([rig.desk.wish, rig.secondWish])
+        rig.displays.onRetire = { [unowned displays = rig.displays, windows = rig.windows] in
+            guard let left = displays.bounds(102) else { return }
+            displays.nudged[102] = CGVector(dx: -left.minX, dy: -left.minY)
+            windows.add(finder.key, frame: home.offsetBy(dx: 200, dy: 0), info: finder)
+        }
+        await rig.want([])
+        #expect(rig.windows.window(finder.key)?.frame == home)
+    }
+
+    @Test("远程中撤过屏，远程结束时内建屏正没着：等它回来再写永久配置，不空着写掉")
+    func persistsAfterBuiltinReturns() async throws {
+        let rig = try Rig()
+        rig.closeLid()
+        var resident = rig.desk.wish
+        resident.prepared = true
+        rig.set.setRemote(true)
+        await rig.want([resident, rig.secondWish])
+        await rig.want([resident])
+        rig.journal.clear()
+        rig.displays.asleep = [101]
+        await rig.dim()
+        rig.set.setRemote(false)
+        await rig.set.idle()
+        #expect(rig.journal.all.isEmpty)
+
+        rig.displays.asleep = []
+        rig.timeline.advance(600)
+        await rig.settle()
+        #expect(rig.journal.all == ["builtin 1", "mode 1 \(retina) 永久"])
     }
 }

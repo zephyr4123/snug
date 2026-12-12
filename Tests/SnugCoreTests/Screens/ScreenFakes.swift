@@ -59,6 +59,8 @@ final class FakeDisplays: VirtualDisplays {
     var monitors: Set<DisplayID> = []
     /// 内建屏开不回来
     var turnOnFails = false
+    /// 开内建屏的途中（显示器这时睡着了）
+    var onTurnOn: (() -> Void)?
 
     init(journal: Journal) { self.journal = journal }
 
@@ -172,7 +174,8 @@ final class FakeDisplays: VirtualDisplays {
 
     func turnOnBuiltin(_ id: DisplayID) async -> Bool {
         journal.add("builtin \(id)")
-        guard !turnOnFails, let builtin, builtin.id == id else { return false }
+        onTurnOn?()
+        guard !turnOnFails, asleep.isEmpty, let builtin, builtin.id == id else { return false }
         others[id] = builtin.mode
         return true
     }

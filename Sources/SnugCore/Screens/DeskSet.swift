@@ -157,10 +157,10 @@ public final class DeskSet {
 
     /// 在队里按此刻的 wishes 对一遍：要撤的屏先清场，再交给 ScreenSet 建撤、换比例，最后收掉不要的 Desk
     private func reconcile() async {
-        let target = wishes
-        let ids = Set(target.map(\.id))
         // 合着盖时内建屏早先被关掉的，先开回来：清场要往主屏挪，加撤屏后要照此刻的样子放回
         await screens.recoverBuiltin()
+        let target = wishes
+        let ids = Set(target.map(\.id))
         let mainBefore = screens.mainScreen
         // 设了主屏的那块要撤（或不再当主屏）：先设回原主屏，跟过去的窗口回去了，剩下的才清场
         await screens.releaseMain(keeping: target)
