@@ -68,17 +68,8 @@ public enum DisplayMode {
         case .hiDPI: .forSession
         case .exact(_, let permanently): permanently ? .permanently : .forSession
         }
-        var config: CGDisplayConfigRef?
-        let begin = CGBeginDisplayConfiguration(&config)
-        guard begin == .success else { return .failed(begin) }
-        let staged = CGConfigureDisplayWithDisplayMode(config, id, mode, nil)
-        guard staged == .success else {
-            CGCancelDisplayConfiguration(config)
-            return .failed(staged)
-        }
-        let done = CGCompleteDisplayConfiguration(config, scope)
-        if done != .success { CGCancelDisplayConfiguration(config) }
-        return done == .success ? .switched : .failed(done)
+        let result = Screens.configure(scope) { CGConfigureDisplayWithDisplayMode($0, id, mode, nil) }
+        return result == .success ? .switched : .failed(result)
     }
 }
 

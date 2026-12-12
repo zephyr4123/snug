@@ -27,6 +27,17 @@ public enum Screens {
         online()?.filter { CGDisplayMirrorsDisplay($0) == kCGNullDirectDisplay }
     }
 
+    /// 改一次屏幕配置：change 把要改的写进这次配置，有一步不成就整个作罢
+    nonisolated static func configure(_ scope: CGConfigureOption, _ change: (CGDisplayConfigRef?) -> CGError) -> CGError {
+        var config: CGDisplayConfigRef?
+        let begin = CGBeginDisplayConfiguration(&config)
+        guard begin == .success else { return begin }
+        let staged = change(config)
+        let result = staged == .success ? CGCompleteDisplayConfiguration(config, scope) : staged
+        if result != .success { CGCancelDisplayConfiguration(config) }
+        return result
+    }
+
     /// 在「显示器」设置里的名字；找不到就用编号
     public static func name(of id: DisplayID) -> String {
         screen(for: id)?.localizedName ?? "显示器 #\(id)"
