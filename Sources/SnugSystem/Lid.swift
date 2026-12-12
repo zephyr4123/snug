@@ -18,7 +18,7 @@ public enum Lid {
         return (state as? Bool) == true
     }
 
-    /// 接着线的显示器：系统给它记着硬件位置，虚拟屏没有。读不到时当它是显示器：宁可不开内建屏，也不打扰正常的合盖模式
+    /// 接着线的显示器：系统给它记着硬件位置；虚拟屏没有，一块屏都没有时系统自己补的那块也没有（合盖实测）。读不到时当它是显示器：宁可不开内建屏，也不打扰正常的合盖模式
     static func isMonitor(_ id: DisplayID) -> Bool {
         guard let displayInfo, let info = displayInfo(id)?.takeRetainedValue() as? [String: Any] else { return true }
         return info["IODisplayLocation"] != nil
