@@ -23,6 +23,7 @@ metadata:
 - **怎么开回来**：SkyLight 私有接口 `SLSConfigureDisplayEnabled(config, 内建屏, true)`，合着盖、锁着屏都行，不到 1 秒，模式不变；显示器睡着时报 1014（卡约 15 秒），所以等醒了再开；变暗的那几秒里开回来马上又被关，所以闲置、锁屏丢的等 15 秒。放在帮手进程里调（`--turn-on`）
 - **全部屏都没了时 macOS 自己补一块屏**：1920×1080、序号 0、厂商 1970170734（unkn）、型号 1986622068，`kCGDisplayIsVirtualDevice` 为 1、没有 `IODisplayLocation`；内建屏一回来它就没了。和 UU 无关（12-12 没开 UU 也有）。真显示器有 `IODisplayLocation`，`Lid.isMonitor` 按它分
 - **合盖实测怎么做**：主人 `sudo pmset -a disablesleep 1 && sudo pmset -a displaysleep 1`、拔外接屏、合盖，脚本等合盖后自己跑，指令写文字、别用语音；测完 `sudo pmset -a disablesleep 0 && sudo pmset -a displaysleep 0`。把仓库拷到草稿区、加一个依赖 SnugCore 和 SnugSystem 的可执行目标，直接驱动 `DeskSet` 走正式代码，不用退出主人的 Snug、不用连 UU。进程自己改过屏幕配置后，读到的在线屏列表可能不再更新，要起子进程读
-- **没核实**：macOS 26（#92 报告人的系统）上私有接口好不好用；远程连着时内建屏没了不到 2 秒又回来，UU 的画面会不会跳
+- **没核实**：macOS 26（#92 报告人的系统）上私有接口好不好用；远程连着时内建屏没了不到 2 秒又回来，UU 的画面会不会跳；设了主屏时内建屏关掉又回来，主屏还是不是 Snug 那块（12-12 主人定不再测，有反馈再看）
+- **顺带发现、没修（旧代码就有）**：两块屏一次建好、其中一块设为主屏，再撤掉另一块，macOS 套用这组屏记着的旧排布，主屏回到内建屏，`ScreenSet.mainScreen` 却还当是 Snug 那块（12-12 开盖实测）。主屏那块先单独建好、再加撤别的（平常的顺序）就没事
 
 **How to apply:** 要做时先找到能实测的人或机器（在 #8 问报告人或等同类反馈）。添加屏幕处要提示无显示器的 Mac 会被顶掉默认屏。
