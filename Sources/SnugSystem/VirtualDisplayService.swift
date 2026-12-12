@@ -2,7 +2,7 @@
 // - 建屏时把 ScreenFit 的每一档都登记成模式，hiDPI 打开，像素上限（ScreenSpec.maxPixels）框住所有档位：每一档都有 2 倍模式
 // - 换比例在线换模式表（约 0.2 秒，屏不掉线、编号不变），系统随即跳到最宽一档，再切回基准宽度
 // - 系统上线时用它记着的那一档（第一次是最宽的），所以上线后切回基准宽度
-// - 换档交给帮手进程（主程序亲自切会让释放拖 40 秒以上）；把被 macOS 拨动的别的屏设回去也交给它
+// - 换档交给帮手进程（主程序亲自切会让释放拖 40 秒以上）；把被 macOS 拨动的别的屏设回去、合着盖时把内建屏开回来也交给它
 // - 释放后通常 0.1 秒下线；显示器睡着（Mac 锁屏）时要等唤醒才下线，撤屏后的善后由 ScreenSet 等它真下线再做
 // - 建好不上线就换备用身份
 // - 在主线程建和释放；释放时不能留局部强引用，否则不会真正释放
@@ -14,7 +14,7 @@ import SnugCore
 public final class VirtualDisplayService: VirtualDisplays {
     static let onlineTimeout: TimeInterval = 6
     static let offlineTimeout: TimeInterval = 10
-    /// 帮手切模式最多等这么久（正常不到一秒）
+    /// 帮手最多等这么久（正常不到一秒）
     nonisolated static let helperTimeout: TimeInterval = 10
     /// 切完等界面（NSScreen）认到新尺寸最多这么久：可放区域按它算，认到之前算出来的还是旧尺寸
     static let screenUpdateTimeout: TimeInterval = 2
@@ -24,7 +24,7 @@ public final class VirtualDisplayService: VirtualDisplays {
     private var displays: [DisplayID: CGVirtualDisplay] = [:]
     /// 每块屏登记的是哪个比例的档位：换档时按它算高
     private var fits: [DisplayID: ScreenFit] = [:]
-    /// 帮手进程：就是 Snug 自己，带 --set-mode / --restore-mode 运行
+    /// 帮手进程：就是 Snug 自己，带 --set-mode / --restore-mode / --turn-on 运行
     private let helper: URL
 
     public init(helper: URL) { self.helper = helper }
@@ -110,7 +110,7 @@ public final class VirtualDisplayService: VirtualDisplays {
         }
         let from = DisplayMode.describe(id)
         let size = fit.size(width: width)
-        let status = await runHelper(id, .hiDPI(width: width, height: Int(size.height)))
+        let status = await runHelper(ModeTarget.hiDPI(width: width, height: Int(size.height)).arguments(display: id))
         guard status == 0 else {
             Log.warn("屏 #\(id) 换不到 \(width) 宽（帮手退出码 \(status.map(String.init) ?? "启动失败")），现在 \(DisplayMode.describe(id))")
             return
@@ -151,17 +151,30 @@ public final class VirtualDisplayService: VirtualDisplays {
         }
     }
 
-    /// 按在线的屏数：镜像组里的从属屏、读不出模式的屏也是一块在线的屏，和 otherDisplays 的口径不同
+    /// 看所有在线的屏，和 otherDisplays 的口径不同：内建屏镜像着别的屏（镜像组里的从属屏）时也是亮着的，不能当成被关掉了
     public func closedLid() -> ClosedLid? {
         guard Lid.closed, let online = Screens.online() else { return nil }
-        let builtin = Set(online.filter { CGDisplayIsBuiltin($0) != 0 })
-        return ClosedLid(builtinOnline: !builtin.isEmpty, externals: Set(online).subtracting(builtin),
+        let builtin = online.first { CGDisplayIsBuiltin($0) != 0 }
+        return ClosedLid(builtin: builtin, monitor: online.contains { $0 != builtin && displays[$0] == nil && Lid.isMonitor($0) },
                          asleep: online.contains { CGDisplayIsAsleep($0) != 0 })
+    }
+
+    public func turnOnBuiltin(_ id: DisplayID) async -> Bool {
+        let status = await runHelper(LaunchMode.turnOnArguments(display: id))
+        guard status == 0 else {
+            Log.warn("内建屏 #\(id) 没打开（帮手退出码 \(status.map(String.init) ?? "启动失败")）")
+            return false
+        }
+        guard await wait(id, online: true, timeout: Self.onlineTimeout) else {
+            Log.warn("帮手说打开了内建屏 #\(id)，\(Int(Self.onlineTimeout)) 秒内没上线")
+            return false
+        }
+        return true
     }
 
     /// 成功时帮手自己记一行（「[帮手] 切屏幕 …：已切换」）
     public func setMode(_ id: DisplayID, _ mode: ScreenMode, permanently: Bool) async {
-        let status = await runHelper(id, .exact(mode, permanently: permanently))
+        let status = await runHelper(ModeTarget.exact(mode, permanently: permanently).arguments(display: id))
         if status != 0 {
             Log.warn("「\(Screens.name(of: id))」设不回 \(mode)（帮手退出码 \(status.map(String.init) ?? "启动失败")），现在 \(DisplayMode.describe(id))")
         }
@@ -213,12 +226,12 @@ public final class VirtualDisplayService: VirtualDisplays {
 
     private static func isOnline(_ id: DisplayID) -> Bool { Screens.online()?.contains(id) == true }
 
-    /// 起帮手进程切模式，等它退出；返回退出码，起不来返回 nil。
-    /// 最多等 helperTimeout：帮手卡在屏幕配置里不退出，就结束它（换档本来就是尽力而为），不能让建屏和整条调度队一直等
-    private func runHelper(_ id: DisplayID, _ target: ModeTarget) async -> Int32? {
+    /// 起帮手进程改一块屏的配置（切模式、开内建屏），等它退出；返回退出码，起不来返回 nil。
+    /// 最多等 helperTimeout：帮手卡在屏幕配置里不退出，就结束它（本来就是尽力而为），不能让建屏和整条调度队一直等
+    private func runHelper(_ arguments: [String]) async -> Int32? {
         let process = Process()
         process.executableURL = helper
-        process.arguments = target.arguments(display: id)
+        process.arguments = arguments
         return await withCheckedContinuation { continuation in
             process.terminationHandler = { continuation.resume(returning: $0.terminationStatus) }
             do {
@@ -232,7 +245,7 @@ public final class VirtualDisplayService: VirtualDisplays {
             // 只有 terminationHandler 会 resume：结束进程后它照样回调
             DispatchQueue.global().asyncAfter(deadline: .now() + Self.helperTimeout) {
                 guard process.isRunning else { return }
-                Log.error("帮手进程 \(Int(Self.helperTimeout))s 没退出（屏 #\(id)），结束它")
+                Log.error("帮手进程 \(Int(Self.helperTimeout))s 没退出（\(arguments.joined(separator: " "))），结束它")
                 process.terminate()
             }
         }

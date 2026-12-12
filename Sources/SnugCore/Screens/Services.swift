@@ -34,6 +34,8 @@ public protocol VirtualDisplays: AnyObject {
     func setMode(_ id: DisplayID, _ mode: ScreenMode, permanently: Bool) async
     /// 盖子合着时此刻的屏；开着盖、没有盖子的 Mac 返回 nil
     func closedLid() -> ClosedLid?
+    /// 合着盖时把 macOS 关掉的内建屏开回来（交给帮手进程），等它上线。开不成记日志、返回 false
+    func turnOnBuiltin(_ id: DisplayID) async -> Bool
 }
 
 /// 窗口此刻的样子

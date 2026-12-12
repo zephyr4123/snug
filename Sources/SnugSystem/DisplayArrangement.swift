@@ -36,18 +36,12 @@ public final class DisplayArrangementService: DisplayArrangement {
     }
 
     private nonisolated static func configure(_ targets: [DisplayID: CGPoint]) -> CGError {
-        var config: CGDisplayConfigRef?
-        let begin = CGBeginDisplayConfiguration(&config)
-        guard begin == .success else { return begin }
-        for (id, origin) in targets {
-            let staged = CGConfigureDisplayOrigin(config, id, Int32(origin.x.rounded()), Int32(origin.y.rounded()))
-            guard staged == .success else {
-                CGCancelDisplayConfiguration(config)
-                return staged
+        Screens.configure(.forSession) { config in
+            for (id, origin) in targets {
+                let staged = CGConfigureDisplayOrigin(config, id, Int32(origin.x.rounded()), Int32(origin.y.rounded()))
+                guard staged == .success else { return staged }
             }
+            return .success
         }
-        let done = CGCompleteDisplayConfiguration(config, .forSession)
-        if done != .success { CGCancelDisplayConfiguration(config) }
-        return done
     }
 }

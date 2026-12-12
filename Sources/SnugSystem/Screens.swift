@@ -1,4 +1,4 @@
-// 屏幕查找与坐标换算。AppKit（NSScreen、窗口）用左下原点，辅助功能和 CGEvent 用主屏左上原点
+// 屏幕查找、改屏幕配置、坐标换算。AppKit（NSScreen、窗口）用左下原点，辅助功能和 CGEvent 用主屏左上原点
 import AppKit
 import SnugCore
 
@@ -25,6 +25,20 @@ public enum Screens {
     /// 单独设模式报「没有这个模式」（实测），单独设原点会把它踢出镜像组（CGDisplayConfiguration.h）。管住主控屏就管住了整组
     public nonisolated static func standalone() -> [DisplayID]? {
         online()?.filter { CGDisplayMirrorsDisplay($0) == kCGNullDirectDisplay }
+    }
+
+    /// 改一次屏幕配置：change 把要改的写进这次配置，有一步不成就整个作罢
+    nonisolated static func configure(_ scope: CGConfigureOption, _ change: (CGDisplayConfigRef?) -> CGError) -> CGError {
+        var config: CGDisplayConfigRef?
+        let begin = CGBeginDisplayConfiguration(&config)
+        guard begin == .success else { return begin }
+        let staged = change(config)
+        guard staged == .success else {
+            CGCancelDisplayConfiguration(config)
+            return staged
+        }
+        // 提交之后不论成没成，这份配置都作废了（见 CGDisplayConfiguration.h），不能再取消：那是在用已经释放的内存（实测会崩）
+        return CGCompleteDisplayConfiguration(config, scope)
     }
 
     /// 在「显示器」设置里的名字；找不到就用编号
