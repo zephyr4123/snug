@@ -51,10 +51,14 @@ final class FakeDisplays: VirtualDisplays {
     private(set) var lingering: Set<DisplayID> = []
     /// 睡着的别的屏
     var asleep: Set<DisplayID> = []
-    /// 别的屏里的内建屏（笔记本自己的屏）
-    var builtin: Set<DisplayID> = []
+    /// 内建屏（笔记本自己的屏）：亮着时它在 others 里，macOS 关掉它就不在了
+    var builtin: (id: DisplayID, mode: ScreenMode)?
     /// 盖子合着
     var lidClosed = false
+    /// 别的屏里真的显示器，其余算虚拟屏
+    var monitors: Set<DisplayID> = []
+    /// 内建屏开不回来
+    var turnOnFails = false
 
     init(journal: Journal) { self.journal = journal }
 
@@ -92,13 +96,19 @@ final class FakeDisplays: VirtualDisplays {
             lingering.insert(id)
             return false
         }
-        onRetire?()
+        wentOffline()
         return true
     }
 
     /// 释放后迟迟没下线的屏这时下线（显示器醒了）
     func goOffline(_ id: DisplayID) {
         lingering.remove(id)
+        wentOffline()
+    }
+
+    /// 合着盖时一块屏下线、还剩别的外接屏，macOS 就关掉内建屏（12-08 实测）
+    private func wentOffline() {
+        if lidClosed, let builtin, others.count + widths.count + lingering.count > 1 { others[builtin.id] = nil }
         onRetire?()
     }
 
@@ -156,8 +166,15 @@ final class FakeDisplays: VirtualDisplays {
 
     func closedLid() -> ClosedLid? {
         guard lidClosed else { return nil }
-        let online = Set(others.keys).union(widths.keys).union(lingering)
-        return ClosedLid(builtinOnline: !online.isDisjoint(with: builtin), externals: online.subtracting(builtin), asleep: !asleep.isEmpty)
+        return ClosedLid(builtin: builtin.flatMap { others[$0.id] == nil ? nil : $0.id }, monitor: !monitors.isDisjoint(with: others.keys),
+                         asleep: !asleep.isEmpty)
+    }
+
+    func turnOnBuiltin(_ id: DisplayID) async -> Bool {
+        journal.add("builtin \(id)")
+        guard !turnOnFails, let builtin, builtin.id == id else { return false }
+        others[id] = builtin.mode
+        return true
     }
 
     func setMode(_ id: DisplayID, _ mode: ScreenMode, permanently: Bool) async {

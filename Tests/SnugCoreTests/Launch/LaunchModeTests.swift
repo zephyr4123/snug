@@ -28,6 +28,13 @@ struct LaunchModeTests {
         #expect(try LaunchMode.parse(["--set-mode", "14", "740", "1302"]) == .setMode(display: 14, to: .hiDPI(width: 740, height: 1302)))
     }
 
+    @Test("--turn-on <屏幕编号>")
+    func turnOn() throws {
+        #expect(try LaunchMode.parse(["--turn-on", "1"]) == .turnOn(display: 1))
+        #expect(throws: LaunchModeError.missingValue("--turn-on")) { try LaunchMode.parse(["--turn-on"]) }
+        #expect(throws: LaunchModeError.invalidNumber("--turn-on", "0")) { try LaunchMode.parse(["--turn-on", "0"]) }
+    }
+
     @Test("--restore-mode <屏幕编号> <模式编号> <宽> <高> <像素宽> <像素高> <刷新率> session|permanent：模式编号按无符号写（可以是 0），刷新率可以带小数")
     func restoreMode() throws {
         #expect(try LaunchMode.parse(["--restore-mode", "3", "13", "2560", "1440", "2560", "1440", "59.94", "permanent"])

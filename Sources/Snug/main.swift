@@ -13,6 +13,15 @@ do {
     exit(2)
 }
 
+/// 帮手进程：做一件事，记一行，用退出码告诉主程序成没成
+func runAsHelper(_ work: () -> (line: String, ok: Bool)) -> Never {
+    Log.setSink(FileLogSink(url: SnugPaths.standard.logFile, processTag: "帮手"))
+    let (line, ok) = work()
+    Log.info(line)
+    Log.flush()
+    exit(ok ? 0 : 1)
+}
+
 switch mode {
 case .render(let target, let output):
     // 只渲染 PNG：不建 AppController、不起远控适配器、不碰屏幕和窗口
@@ -29,11 +38,15 @@ case .probeScreens(let screens):
     app.setActivationPolicy(.accessory)
     app.run()
 case .setMode(let display, let target):
-    Log.setSink(FileLogSink(url: SnugPaths.standard.logFile, processTag: "帮手"))
-    let outcome = DisplayMode.apply(target, to: display)
-    Log.info("切屏幕 #\(display) 到 \(target)：\(outcome)")
-    Log.flush()
-    exit(outcome == .switched ? 0 : 1)
+    runAsHelper {
+        let outcome = DisplayMode.apply(target, to: display)
+        return ("切屏幕 #\(display) 到 \(target)：\(outcome)", outcome == .switched)
+    }
+case .turnOn(let display):
+    runAsHelper {
+        let result = Lid.turnOn(display)
+        return ("开内建屏 #\(display)：\(result == .success ? "已打开" : "没打开（CGError=\(result.rawValue)）")", result == .success)
+    }
 case .app, .previewScreens:
     let paths = SnugPaths.standard
     Log.setSink(FileLogSink(url: paths.logFile))

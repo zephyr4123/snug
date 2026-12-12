@@ -22,8 +22,6 @@ public final class DeskSet {
         public var closing: Set<WindowKey> = []
         /// 在手机上退出了的屏：这次远程不再加（见 dismissScreen）
         public var dismissed: Set<ScreenID> = []
-        /// 停用的屏（见 ScreenSet.parked）：Snug 里已经撤了，系统里还在，本机看不见。程序坞不落上去，没人远程时指针不进去
-        public var parked: Set<DisplayID> = []
 
         public init() {}
     }
@@ -90,7 +88,6 @@ public final class DeskSet {
         screens.onChange = { [weak self] in
             guard let self else { return }
             for (id, desk) in desks { desk.screenChanged(screens.states[id] ?? .off) }
-            state.parked = Set(screens.parked.values)
         }
     }
 
@@ -130,7 +127,6 @@ public final class DeskSet {
 
     /// 在手机上退出了某块屏：放回窗口、撤掉这块屏，直到不再要它之前都不再加（这次远程结束、关了开关）。
     /// 没接显示器的 Mac 上，Snug 的屏一出现系统就撤掉自己的默认屏，远控里没有别的屏可切，靠它回到原来的画面（issue #8）。
-    /// 合着盖、撤不得时只停用（见 ScreenSet.parked）：屏还在，远控停在它的桌面上，要在远控里切到别的屏。
     /// 远程刚结束、屏还没撤完时点的不算：不然会挡掉下一次远程的屏
     public func dismissScreen(_ id: ScreenID) {
         guard let desk = desks[id], desk.wanted else { return }
@@ -163,6 +159,8 @@ public final class DeskSet {
     private func reconcile() async {
         let target = wishes
         let ids = Set(target.map(\.id))
+        // 合着盖时内建屏早先被关掉的，先开回来：清场要往主屏挪，加撤屏后要照此刻的样子放回
+        await screens.recoverBuiltin()
         let mainBefore = screens.mainScreen
         // 设了主屏的那块要撤（或不再当主屏）：先设回原主屏，跟过去的窗口回去了，剩下的才清场
         await screens.releaseMain(keeping: target)
@@ -176,10 +174,6 @@ public final class DeskSet {
             }
             await desk.vacate()
             await clear(desk.id, "撤屏前")
-        }
-        // 停用的屏本机看不见，上面不该有窗口（App 记着上次在那块屏上，又开了过去）：每轮都清，撤得了时 apply 里撤的就是清过场的
-        for id in screens.parked.keys.filter({ !ids.contains($0) }).sorted(by: { $0.rawValue < $1.rawValue }) {
-            await clear(id, "停用的屏上")
         }
         for wish in target {
             if let desk = desks[wish.id], desk.behavior != wish.behavior { await switchMode(desk, to: wish.behavior) }
@@ -635,10 +629,9 @@ public final class DeskSet {
         state.closing = []
     }
 
-    /// 定期调用、屏幕配置一变也调用：停用的屏撤得了（开了盖、内建屏没了、或只剩它一块外接屏且没睡着），就走一遍差量、清场后撤掉；
-    /// 撤屏后屏真下线了，就放回窗口、设回别的屏；远程中撤过屏的，远程结束、屏都醒着时把别的屏此刻的模式写进永久配置。没事可做时什么都不做
+    /// 定期调用、屏幕配置一变也调用：合着盖时内建屏没了就开回来；撤屏后屏真下线了，就放回窗口、设回别的屏；远程中撤过屏的，
+    /// 远程结束、屏都醒着时把别的屏此刻的模式写进永久配置。没事可做时什么都不做
     public func settleDisplays() {
-        if screens.owesRelease { lane.runCoalesced("parked") { await self.reconcile() } }
         guard screens.owesSettling else { return }
         lane.runCoalesced("settle") { await self.screens.settleDisplays() }
     }
@@ -687,15 +680,11 @@ public final class DeskSet {
         await env.leftBehind.repay(back.owed, window: back.window, to: screens.currentFrame(back.owed.record.original))
     }
 
-    /// 退出前：放回窗口、撤掉所有屏，做完才返回。撤不得的停用的屏（合着盖，见 ScreenSet.parked）清过场，留给进程退出时系统收走
+    /// 退出前：放回窗口、撤掉所有屏，做完才返回
     public func shutdown() async {
         wishes = []
         for desk in desks.values { desk.wanted = false }
         await lane.run { await self.reconcile() }.value
-        let parked = screens.parked.values.sorted()
-        guard !parked.isEmpty else { return }
-        Log.warn("合着盖退出：屏 \(parked.map { "#\($0)" }.joined(separator: "、")) 没撤，Snug 一退系统就收走它们；"
-                 + "收走的有两块以上时内建屏照样会被关，开盖才回来（#88）")
     }
 
     /// 等排着的动作都做完，包括还没到点的重试和盯着的退出、关窗（测试用：真实时钟下最长要等 30 秒的重试）

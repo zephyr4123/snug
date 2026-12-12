@@ -195,11 +195,10 @@ final class AppController: Sendable {
     /// - 断开后的重连等待期：远控不再动指针，屏要等重连窗口才撤，指针若停在屏上就收回主屏中央（issue #29）
     /// - 没人远程、屏还在（提前准备的屏）：用户越过边缘滑进去，就退回看得见的屏上最近的那一点
     /// 设为主屏的那块除外：它常驻、远程结束也不撤，指针留在上面正是设主屏的本意（重连后接着用），和撤屏时指针落到主屏一致。
-    /// 预览自测（--preview-screens）时也不管：那时就是要看这些屏。
-    /// 停用的屏（合着盖撤不得，见 ScreenSet.parked）也一样：没人远程时不让进；远程中照常，远控可能正推着它（在手机上退出的那块）
+    /// 预览自测（--preview-screens）时也不管：那时就是要看这些屏
     private func keepPointerOffSnugScreens() {
         guard !session.isConnected, !state.previewing else { return }
-        let hidden = state.desks.parked.union(state.desks.desks.filter { $0.key != store.config.mainScreen }.compactMap(\.value.display))
+        let hidden = Set(state.desks.desks.filter { $0.key != store.config.mainScreen }.compactMap(\.value.display))
         guard !hidden.isEmpty else { return }
         if session.inEpisode { hidden.forEach(Cursor.leave) } else { Cursor.keepOff(hidden) }
     }
@@ -274,7 +273,7 @@ final class AppController: Sendable {
     /// 开着「程序坞不移入 Snug 屏幕」时不让程序坞落到 Snug 屏上（主屏那块除外，怎么拦见 DockSystem）。
     /// 跟着屏走：建撤时从 desksChanged、换档和屏幕重排（含设主屏）时从 DisplayWatcher 调到这里；程序坞换边由它自己盯
     func syncDock() {
-        dock.keep(store.config.keepDockOff ? state.desks.desks.values.compactMap(\.display) + state.desks.parked : [])
+        dock.keep(store.config.keepDockOff ? state.desks.desks.values.compactMap(\.display) : [])
     }
 
     private func screenName(_ id: ScreenID) -> String {

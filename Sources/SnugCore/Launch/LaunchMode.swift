@@ -30,6 +30,8 @@ public enum LaunchMode: Equatable, Sendable {
     /// 帮手模式：把一块屏切到 target 后立即退出（Snug 的屏换档，或把加屏、撤屏时被 macOS 拨动的屏设回去）。
     /// 目标由主程序算好传来，帮手不读配置。主程序亲自切模式，Snug 的屏释放时会拖 40 秒以上才下线；交给短命的子进程切就没有这个问题
     case setMode(display: DisplayID, to: ModeTarget)
+    /// 帮手模式：把合着盖时被 macOS 关掉的内建屏开回来，立即退出。和 setMode 一样，主程序不亲自改屏幕配置
+    case turnOn(display: DisplayID)
     /// 实测：按规格建几块实验屏，打印它们的模式，按 Ctrl-C 撤掉（见 ProbeScreen）
     case probeScreens([ProbeScreen])
 
@@ -51,6 +53,7 @@ public enum LaunchMode: Equatable, Sendable {
           --set-mode <屏幕编号> <宽> <高>   把 Snug 的屏换到这一档（点，2 倍）（主程序内部用）
           --restore-mode <屏幕编号> <模式编号> <宽> <高> <像素宽> <像素高> <刷新率> session|permanent
                                           把一块屏设回这个模式，只对本次登录或连永久配置（主程序内部用）
+          --turn-on <屏幕编号>             把合着盖时被 macOS 关掉的内建屏开回来（主程序内部用）
         """
     }
 
@@ -113,6 +116,8 @@ public enum LaunchMode: Equatable, Sendable {
             let scope = try value()
             guard [ModeTarget.permanent, ModeTarget.session].contains(scope) else { throw LaunchModeError.invalidNumber(flag, scope) }
             return .setMode(display: display, to: .exact(mode, permanently: scope == ModeTarget.permanent))
+        case "--turn-on":
+            return .turnOn(display: try number(DisplayID.self))
         default:
             throw LaunchModeError.unknownFlag(flag)
         }
