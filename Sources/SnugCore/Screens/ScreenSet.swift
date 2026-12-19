@@ -269,27 +269,35 @@ public final class ScreenSet {
 
     /// 位置和模式一样：macOS 按「这组屏幕」各记一份排布，屏幕组合一变就把别的屏摆到它给新组合记的位置。Snug 的屏身份固定，
     /// 哪组记下的排布过时了（怎么记下的查不到），这组屏幕一出现就套用一次（12-03 实测：撤掉手机屏、留着平板屏，外接屏从主屏上方
-    /// 挪到平板屏上方，撤完全部屏才回去）。所以按换之前的相对位置摆回去，系统给这组屏幕记的也随之改好，下次不再挪（实测）
+    /// 挪到平板屏上方，撤完全部屏才回去）。所以每次按换之前的相对位置摆回去，不依赖系统永久记住本次排列
     private func restorePositions(_ before: Surroundings, after change: String) async {
         let others = displays.otherDisplays()
-        let snug = live.values.compactMap { displays.bounds($0.display) }
-        let drift = Self.drift(was: before.others, now: others, snug: snug)
+        // 只有刚建的屏可以让位。已有的 Snug 屏上可能有窗口，原点上的屏则是系统选的主屏。
+        var fixed: [CGRect] = []
+        var added: [DisplayID: CGRect] = [:]
+        for id in live.values.map(\.display) {
+            guard let bounds = displays.bounds(id) else { continue }
+            if before.snug[id] != nil || bounds.origin == .zero { fixed.append(bounds) }
+            else { added[id] = bounds }
+        }
+        let drift = Self.drift(was: before.others, now: others, snug: fixed, added: added)
         let names = Dictionary(others.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
         let now = Dictionary(others.map { ($0.id, $0.bounds.origin) }, uniquingKeysWith: { first, _ in first })
         if !drift.yielded.isEmpty {
-            Log.info("\(change)时 macOS 挪了 \(drift.yielded.compactMap { names[$0] }.joined(separator: "、"))，摆回去会和别的屏叠上（在给 Snug 的屏让地方），不摆")
+            Log.info("\(change)后摆回 \(drift.yielded.compactMap { names[$0] }.joined(separator: "、")) 会重叠或让指针过不去，保留系统的位置")
         }
         guard !drift.moves.isEmpty else { return }
         let detail = drift.moves.sorted { $0.key < $1.key }
-            .map { "\(names[$0.key] ?? "#\($0.key)") \(Self.describe(now[$0.key] ?? .zero)) → \(Self.describe($0.value))" }.joined(separator: "、")
-        Log.info("\(change)时 macOS 把别的屏摆到了它给这组屏幕记的位置，摆回\(change)前的相对位置（\(detail)）")
+            .map { "\(names[$0.key] ?? "#\($0.key)") \(Self.describe(now[$0.key] ?? added[$0.key]?.origin ?? .zero)) → \(Self.describe($0.value))" }.joined(separator: "、")
+        Log.info("\(change)后恢复其他屏的相对位置（\(detail)）")
         onTopologyChange?()
         if await arrangement.place(drift.moves) { await timeline.sleep(Self.topologySettle) }
     }
 
-    /// 被 macOS 挪了的别的屏：moves 是该摆回的原点，yielded 是摆回去会和别的屏（含 Snug 的屏）叠上的，那是在给 Snug 的屏让地方，不摆。
+    /// moves 是一起提交的原点，yielded 是为避免重叠或断开而留在原处的屏。
     /// 以换之前在原点的那块为准（没有就取编号最小的），按它挪过的距离算：系统套用的排布换了主屏时整体平移，相对位置没变就不动
-    static func drift(was: [OtherDisplay], now: [OtherDisplay], snug: [CGRect]) -> (moves: [DisplayID: CGPoint], yielded: [DisplayID]) {
+    static func drift(was: [OtherDisplay], now: [OtherDisplay], snug: [CGRect], added: [DisplayID: CGRect] = [:])
+        -> (moves: [DisplayID: CGPoint], yielded: [DisplayID]) {
         let current = Dictionary(now.map { ($0.id, $0.bounds) }, uniquingKeysWith: { first, _ in first })
         let before = Dictionary(was.map { ($0.id, $0.bounds) }, uniquingKeysWith: { first, _ in first }).filter { current[$0.key] != nil }
         guard before.count > 1, let anchor = before.first(where: { $0.value.origin == .zero })?.key ?? before.keys.min(),
@@ -297,8 +305,10 @@ public final class ScreenSet {
         let dx = to.minX - from.minX, dy = to.minY - from.minY
         var targets: [DisplayID: CGRect] = [:]
         for (id, rect) in before where id != anchor {
-            let target = rect.offsetBy(dx: dx, dy: dy)
-            if current[id]?.origin != target.origin { targets[id] = target }
+            // 模式未必设回成功，碰撞和相邻都按此刻的尺寸算。
+            guard let screen = current[id] else { continue }
+            let origin = rect.offsetBy(dx: dx, dy: dy).origin
+            if screen.origin != origin { targets[id] = CGRect(origin: origin, size: screen.size) }
         }
         var yielded: [DisplayID] = []
         // 一块不摆，它就留在此刻的位置，别的要摆的可能因此叠上：再查一遍，直到都不叠
@@ -309,7 +319,40 @@ public final class ScreenSet {
             targets[blocked] = nil
             yielded.append(blocked)
         }
+        guard !targets.isEmpty else { return ([:], yielded) }
+        let layout = current.merging(targets) { _, target in target }
+        // 撤屏时系统可能已经接通了原来被挤走的屏。不能按撤屏前的快照又把它摆到只碰角的位置。
+        // 模式没能设回时，照旧坐标摆也可能留缝。要挪的屏和本来就能到的屏，摆完都得能到。
+        let required = reachable(from: anchor, in: current).union(targets.keys)
+        guard required.isSubset(of: reachable(from: anchor, in: layout)) else {
+            return ([:], yielded + targets.keys.sorted())
+        }
+
+        // 新屏占了原来的位置时，把它接在最右边，与被挤走的屏一起摆，避免分两次摆时系统再次让位。
+        let displaced = added.filter { _, screen in targets.values.contains { overlaps(screen, $0) } }
+        let occupied = Array(layout.values) + snug + added.filter { displaced[$0.key] == nil }.map(\.value)
+        var edge = occupied.max { $0.maxX == $1.maxX ? $0.minY > $1.minY : $0.maxX < $1.maxX } ?? to
+        for (id, screen) in displaced.sorted(by: { $0.key < $1.key }) {
+            edge = CGRect(origin: CGPoint(x: edge.maxX, y: edge.minY), size: screen.size)
+            targets[id] = edge
+        }
         return (targets.mapValues(\.origin), yielded)
+    }
+
+    /// 指针可以沿共用的边经过多块屏，只有一个角相接过不去。不能靠随时会撤掉的 Snug 屏搭桥。
+    private static func reachable(from anchor: DisplayID, in layout: [DisplayID: CGRect]) -> Set<DisplayID> {
+        var reached: Set<DisplayID> = [anchor]
+        var pending = [anchor]
+        while let id = pending.popLast(), let screen = layout[id] {
+            for (other, bounds) in layout where !reached.contains(other) {
+                let edge = screen.intersection(bounds)
+                if !edge.isNull && (edge.width > 0 || edge.height > 0) {
+                    reached.insert(other)
+                    pending.append(other)
+                }
+            }
+        }
+        return reached
     }
 
     /// 叠上：交出一块有面积的区域。只挨着边不算（屏幕排布本来就是一块挨一块）

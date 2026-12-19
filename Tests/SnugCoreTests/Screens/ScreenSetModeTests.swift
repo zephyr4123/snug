@@ -272,6 +272,66 @@ struct ScreenSetModeTests {
         #expect(rig.windows.window(ghostty.key)?.frame == CGRect(x: 100, y: -900, width: 800, height: 600))
     }
 
+    @Test("新建的手机屏占了右屏的位置，右屏被挤到只和左屏碰角：一起摆，撤屏后右屏仍然挨着主屏")
+    func phoneDoesNotStrandRightDisplay() async throws {
+        let rig = try Rig()
+        let main = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        let right = main.offsetBy(dx: 1920, dy: 0)
+        rig.displays.others = [1: hp, 2: hp, 3: hp]
+        rig.displays.otherBounds = [1: main.offsetBy(dx: -1920, dy: 472), 2: right, 3: main]
+        rig.displays.onCreate = { [unowned displays = rig.displays] in
+            displays.nudged[101] = CGVector(dx: right.minX - FakeDisplays.origin.x, dy: 0)
+            displays.otherBounds[2] = main.offsetBy(dx: 0, dy: 1552)
+        }
+        rig.desk.setWanted(true)
+        await rig.desk.idle()
+        #expect(rig.journal.all.contains("arrange #2,#101"))
+        #expect(rig.displays.otherBounds[2] == right)
+        #expect(rig.arrangement.origins()[101] == CGPoint(x: right.maxX, y: 0))
+        rig.displays.onRetire = { [unowned displays = rig.displays] in displays.otherBounds[2] = right }
+        rig.desk.setWanted(false)
+        await rig.desk.idle()
+        #expect(rig.displays.otherBounds[2] == right)
+    }
+
+    @Test("撤屏时系统已接通右屏，不能把它摆回只碰角的位置；经别的屏间接相连仍可摆回")
+    func driftPreservesReachability() {
+        let main = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        func other(_ id: DisplayID, _ x: CGFloat, _ y: CGFloat) -> OtherDisplay {
+            OtherDisplay(id: id, name: "屏 \(id)", mode: hp, bounds: main.offsetBy(dx: x, dy: y))
+        }
+        let fixed = [other(3, 0, 0), other(1, -1920, 472)]
+        let now = fixed + [other(2, 1920, 0)]
+        #expect(ScreenSet.drift(was: fixed + [other(2, 0, 1552)], now: now, snug: []).moves.isEmpty)
+        #expect(ScreenSet.drift(was: fixed + [other(2, 0, 1551)], now: now, snug: []).moves == [2: CGPoint(x: 0, y: 1551)])
+    }
+
+    @Test("主屏没能切回原来的宽度，照旧坐标摆会留缝：不能拆掉唯一能通到右屏的手机屏")
+    func modeFailureDoesNotLeaveGap() {
+        func screen(_ id: DisplayID, _ x: CGFloat, _ width: CGFloat) -> OtherDisplay {
+            OtherDisplay(id: id, name: "屏 \(id)", mode: hp, bounds: CGRect(x: x, y: 0, width: width, height: 1080))
+        }
+        let was = [screen(1, 0, 2200), screen(2, 2200, 1920)]
+        let now = [screen(1, 0, 1920), screen(2, 2460, 1920)]
+        let phone = CGRect(x: 1920, y: 0, width: 540, height: 931)
+        #expect(ScreenSet.drift(was: was, now: now, snug: [], added: [7: phone]).moves.isEmpty)
+    }
+
+    @Test("只给挡住原位的新屏换地方，多块依次往外接，避开已经在用的屏")
+    func onlyNewBlockersMove() {
+        let main = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        let home = main.offsetBy(dx: main.width, dy: 0)
+        let other = OtherDisplay(id: 1, name: "主屏", mode: hp, bounds: main)
+        let was = [other, OtherDisplay(id: 2, name: "右屏", mode: hp, bounds: home)]
+        let now = [other, OtherDisplay(id: 2, name: "右屏", mode: hp, bounds: main.offsetBy(dx: 0, dy: 1552))]
+        let phone = CGRect(x: home.minX, y: 0, width: 540, height: 931)
+        let fixed = phone.offsetBy(dx: home.width, dy: 0)
+        let added: [DisplayID: CGRect] = [8: phone.offsetBy(dx: 540, dy: 0), 7: phone, 9: phone.offsetBy(dx: -2460, dy: 0)]
+        let plan = ScreenSet.drift(was: was, now: now, snug: [fixed], added: added)
+        #expect(plan.moves == [2: home.origin, 7: CGPoint(x: fixed.maxX, y: 0), 8: CGPoint(x: fixed.maxX + 540, y: 0)])
+        #expect(ScreenSet.drift(was: was, now: now, snug: [phone], added: [8: phone.offsetBy(dx: 540, dy: 0)]).moves.isEmpty)
+    }
+
     @Test("摆回去会和别的屏叠上的不摆：那是在给 Snug 的屏让地方；没被挪的、整体平移的（换了主屏）都不动")
     func driftKeepsRoomAndRelativeLayout() {
         let main = CGRect(x: 0, y: 0, width: 1512, height: 982)
