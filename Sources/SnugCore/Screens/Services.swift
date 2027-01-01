@@ -95,6 +95,8 @@ public protocol WindowControl: Sendable {
     func frames(of pid: Int32) async -> [WindowKey: CGRect]
     /// 中点落在这块区域里的普通窗口（别的 App 的，不含 Snug 自己的面板）。只算正在显示且能读到实际窗口位置的；台前调度的缩略图不代表窗口位置。撤屏前清场用
     func windows(in area: CGRect) async -> [WindowKey: CGRect]
+    /// 只用于判断布局有没有变化，实际恢复坐标仍取自辅助功能
+    func visibleFrames() async -> [WindowKey: CGRect]
     /// 当前桌面空间里普通窗口此刻的位置。加屏、撤屏前拍一张：macOS 会把窗口挪来挪去
     func snapshot() async -> [WindowKey: CGRect]
     /// 把位置变了的窗口放回快照里的位置（except 里的除外：放在 Snug 屏上的窗口）

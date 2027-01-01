@@ -470,6 +470,10 @@ final class FakeWindows: WindowControl {
     }
 
     /// 和真的一样走辅助功能：最小化的不拍，被 App 收起来的够不着
+    func visibleFrames() async -> [WindowKey: CGRect] {
+        await snapshot()
+    }
+
     func snapshot() async -> [WindowKey: CGRect] {
         journal.add("snapshot")
         return state.withLock { $0 }.filter { !$0.value.minimized && !$0.value.withdrawn }.mapValues(\.frame)

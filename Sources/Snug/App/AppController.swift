@@ -157,6 +157,9 @@ final class AppController: Sendable {
             desks.verifyPlacement()
             desks.checkReturns()
             desks.settleDisplays()
+            if !session.inEpisode && state.accessibilityTrusted && !state.previewing {
+                desks.rememberDesktop()
+            }
             refreshScreenRecording()
         }
         // 推流只有一路画面（UU 一次只让一台设备控制，V12），在推哪块屏看这次远程的归属方

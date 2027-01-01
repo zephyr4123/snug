@@ -80,8 +80,10 @@ public struct OtherDisplay: Equatable, Sendable {
     public var builtin: Bool
     /// 睡着了（Mac 锁屏后几秒显示器就睡）：这时改不了模式
     public var asleep: Bool
+    public var serial: UInt32
 
-    public init(id: DisplayID, name: String, mode: ScreenMode, bounds: CGRect, rotation: Int = 0, builtin: Bool = false, asleep: Bool = false) {
+    public init(id: DisplayID, name: String, mode: ScreenMode, bounds: CGRect, rotation: Int = 0, builtin: Bool = false, asleep: Bool = false, serial: UInt32 = 0) {
+        self.serial = serial
         self.id = id
         self.name = name
         self.mode = mode

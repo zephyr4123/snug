@@ -156,7 +156,7 @@ public final class VirtualDisplayService: VirtualDisplays {
         (Screens.standalone() ?? []).filter { displays[$0] == nil }.compactMap { id in
             DisplayMode.current(id).map { OtherDisplay(id: id, name: Screens.name(of: id), mode: $0, bounds: CGDisplayBounds(id),
                                                   rotation: DisplayRotation.current(id), builtin: CGDisplayIsBuiltin(id) != 0,
-                                                  asleep: CGDisplayIsAsleep(id) != 0) }
+                                                  asleep: CGDisplayIsAsleep(id) != 0, serial: CGDisplaySerialNumber(id)) }
         }
     }
 

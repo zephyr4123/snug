@@ -131,6 +131,10 @@ public final class WindowService: WindowControl {
         }
     }
 
+    public func visibleFrames() async -> [WindowKey: CGRect] {
+        await run { Self.onScreenFrames() }
+    }
+
     public func snapshot() async -> [WindowKey: CGRect] {
         let pids = await MainActor.run { AppService.regular().map(\.processIdentifier) }
         return await run {

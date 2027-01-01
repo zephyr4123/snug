@@ -96,6 +96,11 @@ public final class DeskSet {
         }
     }
 
+    /// 在现有的核对周期里采样，避免和撤屏、搬窗口交错。
+    public func rememberDesktop() {
+        lane.runCoalesced("desktop") { await self.screens.rememberDesktop() }
+    }
+
     // MARK: 要哪些屏
 
     /// 此刻要哪些屏（ScreenPlan 的结论）。变了才动：新的建出来，不要的先放回窗口再撤，型号变了的在线换比例，模式变了的放回窗口再换。
@@ -588,6 +593,7 @@ public final class DeskSet {
     /// 屏幕配置变了（插拔外接屏、系统改模式、Snug 自己换档、撤掉的屏真下线了）：过一会儿检查各块屏还是不是该用的那一档、
     /// 窗口还铺不铺满；撤屏没办完的接着办
     public func displaysChanged() {
+        screens.invalidateDesktop()
         settleDisplays()
         guard desks.values.contains(where: { screens.display($0.id) != nil }) else { return }
         recheckGeneration += 1
